@@ -1,0 +1,1261 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>HLVTD Debug Nav</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0f14; color: #d7e0ea; font: 13px/1.4 'Consolas', 'SF Mono', monospace; overflow: hidden; }
+  #app { display: flex; height: 100%; }
+  #canvasWrap { flex: 1; position: relative; }
+  canvas { display: block; width: 100%; height: 100%; background: #10161d; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  #panel { width: 320px; padding: 14px; background: #121821; border-left: 1px solid #23303f; overflow-y: auto; }
+  #panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: #7d93ab; margin: 18px 0 8px; }
+  #panel h2:first-child { margin-top: 0; }
+  .row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px dashed #1e2833; }
+  .row .k { color: #7d93ab; }
+  .row .v { color: #eaf2fb; font-weight: 600; }
+  /* everything the sim feeds goes half-lit when frames stop arriving, so a
+     stale reading can never be mistaken for a live one */
+  body.stale #panel { opacity: 0.55; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-weight: 700; font-size: 11px; }
+  .b-red { background: #4a1414; color: #ff6b6b; }
+  .b-yellow { background: #4a3d14; color: #ffd166; }
+  .b-green { background: #143a1e; color: #56d364; }
+  .b-gray { background: #23303f; color: #9fb2c6; }
+  .b-cyan { background: #103a3f; color: #4ce0ea; }
+  #connDot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .objRow { padding: 4px 6px; margin: 3px 0; background: #0e141b; border-radius: 6px; font-size: 11.5px; }
+  .objRow .id { color: #7d93ab; }
+  .legend { font-size: 11px; color: #7d93ab; margin-top: 6px; }
+  .legend span { display: inline-flex; align-items: center; margin-right: 10px; }
+  .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  #hint { position: absolute; left: 10px; bottom: 8px; color: #4a5b6e; font-size: 11px;
+           display: flex; align-items: center; gap: 10px; }
+  #hint .chk { display: inline-flex; align-items: center; gap: 4px; color: #9fb2c6; cursor: pointer; }
+  #hint .chk input { accent-color: #4ce0ea; cursor: pointer; }
+  button { background: #1a2531; color: #d7e0ea; border: 1px solid #2a3a4c; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+  button:hover { background: #223045; }
+  #modeRow { display: flex; gap: 8px; margin-bottom: 4px; }
+  #modeRow button { flex: 1; padding: 8px; font-weight: 700; }
+  #modeRow button.active { background: #143a1e; border-color: #2f7d47; color: #56d364; }
+  #modeRow button#manualBtn.active { background: #4a3d14; border-color: #8a7020; color: #ffd166; }
+  #wasdHint { font-size: 11px; color: #7d93ab; margin-top: 6px; display: none; }
+  #wasdHint.show { display: block; }
+  #wasdHint kbd { background: #1a2531; border: 1px solid #2a3a4c; border-radius: 4px; padding: 1px 6px; margin: 0 1px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="canvasWrap">
+    <canvas id="cv"></canvas>
+    <div id="hint">휠: 줌 · 드래그: 이동
+    <label class="chk"><input type="checkbox" id="followChk" checked> Ego 추적</label>
+    <div class="row" style="margin-top:6px">
+      <input id="roadFind" placeholder="도로 번호" style="width:88px;background:#0f1720;
+        border:1px solid #24313f;color:#eaf2fb;padding:3px 6px;border-radius:3px">
+      <button id="roadGo" style="background:#1d2a38;border:1px solid #2b3b4d;
+        color:#eaf2fb;padding:3px 10px;border-radius:3px;cursor:pointer">찾기</button>
+    </div>
+    <div id="roadInfo" class="legend"></div>
+    <label class="chk"><input type="checkbox" id="hudChk" checked> Ego 상태표</label>
+    <button id="recenterBtn">Ego 중심으로</button>
+  </div>
+  </div>
+  <div id="panel">
+    <h2>감점 항목 (실시간)</h2>
+    <div class="row"><span class="k">위반 건수</span><span class="v" id="vdCount">0</span></div>
+    <div id="vdItems" class="legend"></div>
+    <div id="vdList" class="legend"></div>
+    <h2>모드</h2>
+    <div id="modeRow">
+      <button id="autoBtn" class="active">자율주행</button>
+      <button id="manualBtn">수동 (WASD)</button>
+    </div>
+    <div id="wasdHint"><kbd>W</kbd> 가속 &nbsp;<kbd>S</kbd> 브레이크 &nbsp;<kbd>A</kbd> 좌회전 &nbsp;<kbd>D</kbd> 우회전</div>
+
+    <h2>연결 상태</h2>
+    <div class="row"><span class="k"><span id="connDot"></span>VTD 9910</span><span class="v" id="connState">-</span></div>
+    <div class="row"><span class="k">최근 프레임</span><span class="v" id="frameAge">-</span></div>
+
+    <h2>Ego</h2>
+    <div class="row"><span class="k">x, y</span><span class="v" id="egoXY">-</span></div>
+    <div class="row"><span class="k">heading</span><span class="v" id="egoHdg">-</span></div>
+    <div class="row"><span class="k">speed (est.)</span><span class="v" id="egoSpeed">-</span></div>
+
+    <h2>제어 출력</h2>
+    <div class="row"><span class="k">steering</span><span class="v" id="ctSteer">-</span></div>
+    <div class="row"><span class="k">targetAccel</span><span class="v" id="ctAccel">-</span></div>
+    <div class="row"><span class="k">turnSignal</span><span class="v" id="ctSignal">-</span></div>
+
+    <h2>이벤트 / 미션</h2>
+    <div class="row"><span class="k">active event</span><span class="v" id="activeEvent">-</span></div>
+    <div class="row"><span class="k">target speed</span><span class="v" id="targetSpeed">-</span></div>
+    <div class="row"><span class="k">nearest object</span><span class="v" id="nearestObj">-</span></div>
+    <div class="row"><span class="k">path progress idx</span><span class="v" id="pathIdx">-</span></div>
+    <div class="row"><span class="k">경사</span><span class="v" id="gradeInfo">-</span></div>
+
+    <div class="row"><span class="k">global 목표</span><span class="v" id="globalTarget">-</span></div>
+    <div class="row"><span class="k">local 곡률 제한</span><span class="v" id="localSpeedCap">-</span></div>
+    <div class="row"><span class="k">경로·화살표 충돌</span><span class="v" id="arrowConflicts">-</span></div>
+    <h2>정지선 / 신호 판단</h2>
+    <div class="row"><span class="k">stop target</span><span class="v" id="tlTarget">-</span></div>
+    <div class="row"><span class="k">거리</span><span class="v" id="tlDist">-</span></div>
+    <div class="row"><span class="k">판단</span><span class="v" id="tlReason">-</span></div>
+
+    <h2>Local Path / 방향지시등</h2>
+    <div class="row"><span class="k">local path</span><span class="v" id="localPathInfo">-</span></div>
+    <div class="row"><span class="k">여유거리</span><span class="v" id="localClearance">-</span></div>
+    <div class="row"><span class="k">turn signal</span><span class="v" id="turnSignalInfo">-</span></div>
+
+    <h2>신호등 (selected)</h2>
+    <div class="row"><span class="k">id</span><span class="v" id="tlId">-</span></div>
+    <div class="row"><span class="k">state</span><span class="v" id="tlState">-</span></div>
+
+    <div class="row"><span class="k">신호 데이터</span><span class="v" id="signalSource">-</span></div>
+    <div class="row"><span class="k">bridge ID / 상태</span><span class="v" id="bridgeSignal">-</span></div>
+
+    <h2>주변 오브젝트 (<span id="objCount">0</span>)</h2>
+    <div id="objList"></div>
+
+    <h2>커서 위치 (디버깅용)</h2>
+    <div class="row"><span class="k">road id</span><span class="v" id="hoverRoad">-</span></div>
+    <div class="row"><span class="k">s</span><span class="v" id="hoverS">-</span></div>
+    <div class="row"><span class="k">world x,y</span><span class="v" id="hoverXY">-</span></div>
+
+    <div class="legend">
+      <span><span class="swatch" style="background:#4ce0ea"></span>GlobalPath</span>
+      <span><span class="swatch" style="background:#ff5d5d"></span>Ego</span>
+      <span><span class="swatch" style="background:#ffb454"></span>vehicle</span>
+      <span><span class="swatch" style="background:#ff6bd6"></span>pedestrian/cyclist</span>
+      <span><span class="swatch" style="background:#ff8c1a"></span>cone/prop(추정)</span>
+      <span><span class="swatch" style="background:#ff3b3b"></span>급커브(&gt;20°)</span>
+      <span><span class="swatch" style="background:#ff3bd6"></span>오브젝트 근접(미해결)</span>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#5dff9b"></span>LocalPath(회피)</span>
+      <span><span class="swatch" style="background:#ff4d4d"></span>LocalPath 막힘</span>
+      <span><span class="swatch" style="background:#ffd166"></span>정지 목표(정지선/신호등)</span>
+      <span><span class="swatch" style="background:#ffc400"></span>방향지시등</span>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#38495e"></span>주행가능(driving)</span>
+      <span><span class="swatch" style="background:#6b2f38"></span>30km/h 구간</span>
+      <span><span class="swatch" style="background:#6b7480"></span>border</span>
+      <span><span class="swatch" style="background:#4f4a38"></span>sidewalk</span>
+      <span><span class="swatch" style="background:#33455a"></span>parking</span>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#3fae5c"></span>tree(수관 제외, 경로 미반영)</span>
+      <span><span class="swatch" style="background:#c9a227"></span>pole</span>
+      <span><span class="swatch" style="background:#8a6a4f"></span>building</span>
+      <span><span class="swatch" style="background:#e05252"></span>obstacle</span>
+      <span><span class="swatch" style="background:#e0a052"></span>trafficIsland</span>
+      <span><span class="swatch" style="background:#e6ecf4"></span>crosswalk/정지선</span>
+      <span><span class="swatch" style="background:#ecf2fa"></span>횡단보도</span>
+      <span><span class="swatch" style="background:#ffd666"></span>횡단보도 예고(마름모)</span>
+      <span><span class="swatch" style="background:#56d364"></span>출발</span>
+      <span><span class="swatch" style="background:#8caaff"></span>경유지</span>
+      <span><span class="swatch" style="background:#ff6b6b"></span>도착</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let roadnetwork = null, globalPath = null, signals = null, state = null, mapObjects = null;
+let view = { cx: 0, cy: 0, scale: 3.0, followEgo: true };
+let dragging = false, dragStart = null, viewStart = null;
+
+function resize() {
+  cv.width = cv.clientWidth * devicePixelRatio;
+  cv.height = cv.clientHeight * devicePixelRatio;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// world (x,y) -> screen px. Flip y for a conventional top-down look.
+function toScreen(x, y) {
+  const w = cv.width, h = cv.height;
+  const sx = w / 2 + (x - view.cx) * view.scale;
+  const sy = h / 2 - (y - view.cy) * view.scale;
+  return [sx, sy];
+}
+
+cv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  view.scale = Math.max(0.15, Math.min(60, view.scale * factor));
+}, { passive: false });
+
+const followChk = document.getElementById('followChk');
+const hudChk = document.getElementById('hudChk');
+followChk.addEventListener('change', () => { view.followEgo = followChk.checked; });
+
+cv.addEventListener('mousedown', (e) => {
+  // dragging is an explicit "I want to look somewhere else", so it releases
+  // the follow -- but the box has to say so, or the view silently stops
+  // tracking and the next glance at the screen is of the wrong place
+  dragging = true; view.followEgo = false; followChk.checked = false;
+  cv.classList.add('dragging');
+  dragStart = [e.clientX, e.clientY];
+  viewStart = [view.cx, view.cy];
+});
+window.addEventListener('mouseup', () => { dragging = false; cv.classList.remove('dragging'); });
+window.addEventListener('mousemove', (e) => {
+  if (!dragging) return;
+  const dx = (e.clientX - dragStart[0]) * devicePixelRatio;
+  const dy = (e.clientY - dragStart[1]) * devicePixelRatio;
+  view.cx = viewStart[0] - dx / view.scale;
+  view.cy = viewStart[1] + dy / view.scale;
+});
+document.getElementById('recenterBtn').addEventListener('click', () => { view.followEgo = true; followChk.checked = true; });
+
+// -- mode: autonomous / manual (WASD) --------------------------------
+let uiMode = 'auto';  // mirrors server state.mode; drives which buttons/hint show
+const autoBtn = document.getElementById('autoBtn');
+const manualBtn = document.getElementById('manualBtn');
+const wasdHint = document.getElementById('wasdHint');
+const keys = { w: false, a: false, s: false, d: false };
+
+function applyModeUI(mode) {
+  uiMode = mode;
+  autoBtn.classList.toggle('active', mode === 'auto');
+  manualBtn.classList.toggle('active', mode === 'manual');
+  wasdHint.classList.toggle('show', mode === 'manual');
+}
+
+async function setMode(mode) {
+  applyModeUI(mode);  // optimistic -- next /api/state poll confirms it
+  try {
+    await fetch('/api/mode', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+  } catch (e) { /* server not up yet */ }
+}
+autoBtn.addEventListener('click', () => setMode('auto'));
+manualBtn.addEventListener('click', () => setMode('manual'));
+
+const MANUAL_STEER_RAD = 0.35, MANUAL_ACCEL_MAX = 2.5, MANUAL_ACCEL_MIN = -6.0;
+
+function currentManualInput() {
+  const steering = (keys.a ? MANUAL_STEER_RAD : 0) + (keys.d ? -MANUAL_STEER_RAD : 0);
+  let accel = 0;
+  if (keys.w) accel += MANUAL_ACCEL_MAX;
+  if (keys.s) accel += MANUAL_ACCEL_MIN;
+  return { steering, accel, turnSignal: 0 };
+}
+
+window.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k in keys && !e.repeat) { keys[k] = true; }
+});
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  if (k in keys) { keys[k] = false; }
+});
+// blur (alt-tab etc.) -- release all keys so the car doesn't keep accelerating unattended
+window.addEventListener('blur', () => { keys.w = keys.a = keys.s = keys.d = false; });
+
+setInterval(() => {
+  if (uiMode !== 'manual') return;
+  fetch('/api/manual', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(currentManualInput()),
+  }).catch(() => {});
+}, 100);
+
+let laneArrows = [];
+let stopLines = null, crossingWarnings = null, waypoints = null, crosswalks = null;
+
+async function loadStatic() {
+  const [rn, gp, sg, ob, sl, wpt, arrows] = await Promise.all([
+    fetch('/api/roadnetwork').then(r => r.json()),
+    fetch('/api/path').then(r => r.json()),
+    fetch('/api/signals').then(r => r.json()),
+    fetch('/api/objects').then(r => r.json()),
+    fetch('/api/stoplines').then(r => r.json()),
+    fetch('/api/waypoints').then(r => r.json()).catch(() => ({waypoints: []})),
+    fetch('/api/arrows').then(r => r.json()).catch(() => ({arrows: []})),
+  ]);
+  laneArrows = arrows.arrows || [];
+  roadnetwork = rn;
+  globalPath = gp;
+  const arrowIssues=gp.arrowConflicts || [];
+  document.getElementById('arrowConflicts').textContent=arrowIssues.length ? arrowIssues.map(c=>`${c.road} / lane ${c.lane}: ${c.allowed.join('+')} → ${c.movement}`).join('; ') : '없음';
+  signals = sg.signals;
+  mapObjects = ob.objects;
+  stopLines = sl.stopLines;
+  crossingWarnings = sl.crossingWarnings || [];
+  crosswalks = sl.crosswalks || [];
+  waypoints = wpt.waypoints || [];
+}
+
+// Real OpenDRIVE lane type, not a flat whole-road ribbon -- driving pavement
+// reads distinctly from curb/median/sidewalk/parking right next to it.
+// border was originally darker than driving (#2a3340) -- border lanes are
+// mostly 0.3-0.6m wide (verified map-wide, 1903 of them), and a strip that
+// thin reads as a dark crack down the middle of the road rather than a curb
+// once its own polygon outline strokes are drawn that close together. Lighter
+// than driving now, like real curb concrete, plus its own stroke is skipped
+// (see the "none"/"border" no-stroke check below) since two outlines only
+// ~4-6 screen px apart at a typical zoom were themselves reading as the
+// "crack", regardless of fill color. none stays dark (it really isn't
+// pavement -- a gore/neutral strip) but a shade above the canvas background
+// so it doesn't read as a hole in the rendering itself.
+const LANE_TYPE_COLORS = {
+  driving: '#38495e', border: '#6b7480', sidewalk: '#4f4a38',
+  parking: '#33455a', none: '#1f252c',
+};
+const LANE_TYPE_COLORS_JUNCTION = { driving: '#33455a' };
+const LANE_TYPES_NO_STROKE = new Set(['border', 'none']);
+
+const OBJ_COLORS = {
+  tree: '#3fae5c', pole: '#c9a227', building: '#8a6a4f', obstacle: '#e05252',
+  trafficIsland: '#e0a052', railing: '#9fb2c6',
+};
+const TREE_TRUNK_R_M = 0.4;
+// posted-marking tints, keyed by the km/h painted on the road
+const POSTED_TINTS = { 30: '#6b2f38', 50: '#5c4a2e' };
+// Direction chevrons along the GlobalPath. route_all.csv covers every zone
+// in the map, so the finished path crosses itself repeatedly and a plain
+// line gives no clue which way it runs at any point -- which is exactly the
+// question being asked when looking at it.
+const CHEV_GAP = 70 * devicePixelRatio;   // screen px between chevrons
+const CHEV_SIZE = 5 * devicePixelRatio;
+
+// live scenario objects (state.objects) -- "kind" is always a size-based
+// guess, never a real wire field (see hlvtd_client.ObjectState.kind_guess)
+const LIVE_KIND_COLORS = {
+  pedestrian_or_cyclist: '#ff6bd6', vehicle: '#ffb454', cone_or_prop: '#ff8c1a',
+};
+
+// -- hover: world (x,y) under the cursor -> road id / s, via /api/nearest.
+// Debounced (150ms) since it's an O(roads) brute-force lookup server-side --
+// fine for an occasional hover, not for firing on every raw mousemove.
+let hoverTimer = null;
+function toWorld(sx, sy) {
+  const w = cv.width, h = cv.height;
+  return [view.cx + (sx - w / 2) / view.scale, view.cy - (sy - h / 2) / view.scale];
+}
+cv.addEventListener('mousemove', (e) => {
+  if (dragging) return;
+  const rect = cv.getBoundingClientRect();
+  const sx = (e.clientX - rect.left) * devicePixelRatio, sy = (e.clientY - rect.top) * devicePixelRatio;
+  const [wx, wy] = toWorld(sx, sy);
+  document.getElementById('hoverXY').textContent = `${wx.toFixed(1)}, ${wy.toFixed(1)}`;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(async () => {
+    try {
+      const r = await fetch(`/api/nearest?x=${wx.toFixed(2)}&y=${wy.toFixed(2)}`);
+      const j = await r.json();
+      document.getElementById('hoverRoad').textContent = j.roadId ?? '-';
+      document.getElementById('hoverS').textContent = j.s != null ? `${j.s} (${j.dist}m off)` : '-';
+    } catch (e) { /* ignore */ }
+  }, 150);
+});
+
+const TL_CANVAS_COLORS = { 0: '#9fb2c6', 1: '#ff6b6b', 2: '#ffd166', 3: '#56d364', 4: '#56d364', 5: '#56d364', 6: '#ffd166' };
+
+function fmt(n, d = 2) { return (typeof n === 'number') ? n.toFixed(d) : '-'; }
+
+const TL_COLORS = { 0: 'b-gray', 1: 'b-red', 2: 'b-yellow', 3: 'b-green', 4: 'b-green', 5: 'b-green', 6: 'b-yellow' };
+const TL_NAMES = { 0: 'UNASSIGNED', 1: 'RED', 2: 'YELLOW', 3: 'GREEN', 4: 'LEFT_ARROW', 5: 'GREEN_LEFT', 6: 'FLASHING' };
+
+function updatePanel() {
+  if (!state) return;
+  if (state.mode && state.mode !== uiMode) applyModeUI(state.mode);
+  const connDot = document.getElementById('connDot');
+  // connected is the TCP socket; live is whether frames are still ARRIVING
+  // on it. A stopped simulator leaves the socket up and the last frame on
+  // screen, which read as a frozen viewer -- every number stale but
+  // presented as current. STALE says which of the two it is.
+  const live = state.live !== false;
+  connDot.style.background = !state.connected ? '#ff6b6b' : (live ? '#56d364' : '#e6c229');
+  document.getElementById('connState').textContent =
+    !state.connected ? 'DISCONNECTED' : (live ? 'CONNECTED' : 'STALE');
+  const age = (typeof state.frameAgeS === 'number')
+    ? state.frameAgeS.toFixed(2) + 's'
+    : (state.t ? ((Date.now() / 1000) - state.t).toFixed(2) + 's' : '-');
+  document.getElementById('frameAge').textContent = age;
+  document.body.classList.toggle('stale', state.connected && !live);
+
+  if (state.ego) {
+    document.getElementById('egoXY').textContent = `${fmt(state.ego.x)}, ${fmt(state.ego.y)}`;
+    document.getElementById('egoHdg').textContent = fmt(state.ego.heading, 3) + ' rad';
+    document.getElementById('egoSpeed').textContent = fmt(state.ego.speedEst, 2) + ' m/s (' + fmt(state.ego.speedEst * 3.6, 1) + ' km/h)';
+  }
+  document.getElementById('ctSteer').textContent = fmt(state.control.steering, 3) + ' rad';
+  document.getElementById('ctAccel').textContent = fmt(state.control.targetAccel, 2) + ' m/s²';
+  document.getElementById('ctSignal').textContent = ['OFF', 'LEFT', 'RIGHT'][state.control.turnSignal] ?? '-';
+
+  document.getElementById('activeEvent').textContent = state.debug.activeEvent;
+  document.getElementById('globalTarget').textContent = state.debug.globalTargetSpeedMps == null ? '-' : fmt(state.debug.globalTargetSpeedMps * 3.6, 1) + ' km/h';
+  document.getElementById('localSpeedCap').textContent = state.debug.localCurveSpeedCapMps == null ? '추가 제한 없음' : fmt(state.debug.localCurveSpeedCapMps * 3.6, 1) + ' km/h';
+  document.getElementById('signalSource').textContent = state.debug.signalSource || '-';
+  const bridgeTl = state.debug.bridgeTrafficLight;
+  document.getElementById('bridgeSignal').textContent = bridgeTl ? `${bridgeTl.id} / ${['UNASSIGNED','RED','YELLOW','GREEN','LEFT_ARROW','GREEN_LEFT','FLASHING'][bridgeTl.state] ?? bridgeTl.state}` : '-';
+  const tgtKmh = (state.debug.targetSpeedMps || 0) * 3.6;
+  document.getElementById('targetSpeed').innerHTML = tgtKmh < 1
+    ? '-'
+    : `${fmt(tgtKmh, 0)} km/h <span class="badge ${tgtKmh < 35 ? 'b-red' : (tgtKmh < 58 ? 'b-yellow' : 'b-green')}">${tgtKmh < 35 ? 'SLOW' : (tgtKmh < 58 ? 'LIMITED' : 'DEFAULT')}</span>`;
+  document.getElementById('nearestObj').textContent = state.debug.nearestObjectDist != null ? fmt(state.debug.nearestObjectDist) + ' m' : '-';
+  document.getElementById('pathIdx').textContent = state.debug.pathProgressIdx;
+  const gp = state.debug.gradePct, ga = state.debug.gravityAccelMps2;
+  document.getElementById('gradeInfo').innerHTML = gp == null ? '-'
+    : `${fmt(gp, 1)}% <span class="badge ${Math.abs(gp) < 1 ? 'b-gray' : (gp > 0 ? 'b-yellow' : 'b-red')}">${Math.abs(gp) < 1 ? '평지' : (gp > 0 ? '오르막' : '내리막')}</span> g=${fmt(ga, 2)}`;
+
+  const tlReason = state.debug.tlReason || '-';
+  const braking = tlReason === 'BRAKING' || tlReason === 'AT_STOP_LINE';
+  document.getElementById('tlTarget').textContent =
+    state.debug.tlStopPt ? (state.debug.tlIsStopLine ? '정지선 (map stop line)' : '신호등 위치 (fallback)') : '없음';
+  document.getElementById('tlDist').textContent =
+    state.debug.tlDistM != null ? fmt(state.debug.tlDistM, 1) + ' m' : '-';
+  document.getElementById('tlReason').innerHTML =
+    `<span class="badge ${braking ? 'b-red' : 'b-gray'}">${state.debug.tlWrongLane ? 'OTHER_LANE' : tlReason}</span>` +
+    (state.debug.tlWrongLane ? ` <span class="badge b-gray">lane ${state.debug.tlEgoLane}</span>` : '');
+
+  const lp = state.debug.localPath;
+  const clr = state.debug.localWorstClearanceM;
+  const blocked = clr != null && clr < 0;
+  document.getElementById('localPathInfo').innerHTML = lp && lp.length
+    ? `${lp.length} pts <span class="badge ${blocked ? 'b-red' : 'b-green'}">${blocked ? 'BLOCKED' : 'CLEAR'}</span>`
+    : '-';
+  document.getElementById('localClearance').textContent = clr != null ? fmt(clr, 2) + ' m' : '-';
+  document.getElementById('turnSignalInfo').textContent = state.debug.turnSignalState || '-';
+
+  if (state.trafficLight) {
+    document.getElementById('tlId').textContent = state.trafficLight.id;
+    const el = document.getElementById('tlState');
+    el.innerHTML = `<span class="badge ${TL_COLORS[state.trafficLight.state] ?? 'b-gray'}">${state.trafficLight.stateName}</span>`;
+  }
+
+  document.getElementById('objCount').textContent = state.objects.length;
+  const list = document.getElementById('objList');
+  list.innerHTML = state.objects.slice(0, 30).map(o => {
+    const color = LIVE_KIND_COLORS[o.kind] || '#ffb454';
+    return `<div class="objRow"><span class="id">#${o.id}</span> <span style="color:${color}">${o.kind}</span>
+      &nbsp;v=${fmt(o.speed,1)}m/s&nbsp; w=${fmt(o.width,2)}m</div>`;
+  }).join('');
+}
+
+function draw() {
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+
+  if (view.followEgo && state && state.ego) {
+    view.cx = state.ego.x; view.cy = state.ego.y;
+  }
+
+  // road network -- one filled strip PER LANE, colored by its real
+  // OpenDRIVE type, so driving pavement reads as visually distinct from
+  // the border/sidewalk/parking/none areas right next to it (drone-view
+  // separation of "can drive here" vs "can't") instead of one flat ribbon
+  // spanning the whole road width (see server.py's build_roadnetwork_json).
+  if (roadnetwork) {
+    ctx.lineWidth = 0.5;
+    ctx.strokeStyle = '#10161d';
+    for (const lp of roadnetwork.lanePolygons || []) {
+      if (!lp.a.length) continue;
+      ctx.beginPath();
+      lp.a.forEach((p, i) => {
+        const [sx, sy] = toScreen(p[0], p[1]);
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      for (let i = lp.b.length - 1; i >= 0; i--) {
+        const [sx, sy] = toScreen(lp.b[i][0], lp.b[i][1]);
+        ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+      // Roads carrying a painted speed marking (RM_517_<n>.flt -- the only
+      // speed data this map has at all) are tinted on their DRIVING lanes
+      // only, so the slower zone is obvious without losing the border/
+      // sidewalk type colouring around it. 30 and 50 get different tints:
+      // showing both as one "slow zone" red made the 50 sections look like
+      // school zones, which is the opposite of useful when the question is
+      // why the car is doing 50 here and 30 there.
+      ctx.fillStyle = (lp.type === 'driving' && POSTED_TINTS[lp.postedKmh])
+        ? POSTED_TINTS[lp.postedKmh]
+        : ((lp.junction && LANE_TYPE_COLORS_JUNCTION[lp.type]) || LANE_TYPE_COLORS[lp.type] || LANE_TYPE_COLORS.none);
+      ctx.fill();
+      // border/none are mostly 0.3-0.6m wide -- their own two outline
+      // strokes end up only a few screen px apart at a normal zoom, which
+      // reads as one solid dark line (a false "crack") regardless of the
+      // fill color between them. Skip stroking just these; the outer road
+      // edge and driving-lane divisions still get one from their own polys.
+      if (!LANE_TYPES_NO_STROKE.has(lp.type)) ctx.stroke();
+    }
+
+    // road id labels -- only past a zoom threshold, or it's just noise at
+    // the whole-map view (651 roads). Lets a screenshot self-identify which
+    // road is which without a round trip to ask.
+    if (view.scale > 1.2) {
+      ctx.fillStyle = 'rgba(160,180,200,0.55)';
+      ctx.font = `${11 * devicePixelRatio}px monospace`;
+      ctx.textAlign = 'center';
+      for (const road of roadnetwork.roads) {
+        if (!road.labelXY) continue;
+        const [sx, sy] = toScreen(road.labelXY[0], road.labelXY[1]);
+        if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+        ctx.fillText(road.id, sx, sy);
+      }
+      ctx.textAlign = 'left';
+    }
+
+    // lane markings -- solid/broken, yellow (center) vs. white (lane dividers)
+    for (const lm of roadnetwork.laneMarks || []) {
+      if (lm.type === 'none' || lm.pts.length < 2) continue;
+      ctx.strokeStyle = lm.color === 'yellow' ? '#e6c229' : '#c7d2de';
+      ctx.lineWidth = lm.color === 'yellow' ? 2.5 : 1.6;
+      ctx.setLineDash(lm.type.startsWith('broken') ? [6, 6] : []);
+      ctx.beginPath();
+      lm.pts.forEach((p, i) => {
+        const [sx, sy] = toScreen(p[0], p[1]);
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // static map objects (trees/poles/buildings/obstacles/crosswalks/... from
+  // the xodr) -- drawn as their real oriented width x length footprint
+  // (rotated rect), not a plain circle, for an actual drone-view silhouette.
+  if (mapObjects) {
+    for (const o of mapObjects) {
+      const [sx, sy] = toScreen(o.x, o.y);
+      const halfW = Math.max(0.15, o.width / 2) * view.scale;
+      const halfL = Math.max(0.15, o.length / 2) * view.scale;
+      if (sx < -halfL - halfW || sx > w + halfL + halfW || sy < -halfL - halfW || sy > h + halfL + halfW) continue;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-o.hdg);
+      if (o.type === 'crosswalk') {
+        // zebra: alternating stripes along the crossing's own length axis
+        const stripes = Math.max(3, Math.round((o.length * 2) / 0.9));
+        ctx.fillStyle = 'rgba(230,236,244,0.8)';
+        for (let i = 0; i < stripes; i++) {
+          if (i % 2 !== 0) continue;
+          const x0 = -halfL + (i / stripes) * halfL * 2;
+          const sw = (halfL * 2) / stripes;
+          ctx.fillRect(x0, -halfW, sw * 0.6, halfW * 2);
+        }
+      } else if (o.type === 'tree') {
+        // the xodr's width/length for a tree is its CANOPY (~7.3x7.3m) 11.9m
+        // up, not the trunk -- drawing that footprint made trees look like
+        // they block lanes the ego actually drives clean through. Marker only,
+        // at trunk scale; they're excluded from path clearance for the same
+        // reason (see relevant_static_objects).
+        ctx.fillStyle = (OBJ_COLORS[o.type] || '#5c6b7a') + '99';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(1.5, TREE_TRUNK_R_M * view.scale), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = (OBJ_COLORS[o.type] || '#5c6b7a') + 'b3';
+        ctx.fillRect(-halfL, -halfW, halfL * 2, halfW * 2);
+      }
+      ctx.restore();
+    }
+  }
+
+  // stop lines -- every real <object name="*StopLine*"> in the map (not
+  // just the one for the currently-active signal, see the highlighted tick
+  // further below), drawn as a short bar across the lane at its own width
+  if (stopLines) {
+    ctx.strokeStyle = 'rgba(231,238,247,0.55)';
+    ctx.lineWidth = 3;
+    for (const sl of stopLines) {
+      const px = -Math.sin(sl.hdg), py = Math.cos(sl.hdg);
+      const half = sl.width / 2;
+      const [x1, y1] = toScreen(sl.x + px * half, sl.y + py * half);
+      const [x2, y2] = toScreen(sl.x - px * half, sl.y - py * half);
+      if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > w || Math.max(y1, y2) < 0 || Math.min(y1, y2) > h) continue;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+  }
+
+  // pedestrian crossings, drawn as the zebra they are.
+  //
+  // Only 2 objects in this map are typed "crosswalk"; the real 183 are named
+  // RM_532_<width>_<span> and typed "none", which is why they were invisible
+  // here until now. Identified by geometry, not by the name: their long axis
+  // runs across the carriageway at 0 degrees to it and they sit 4.4-7.8 m
+  // from a stop line, where arrows and text sit 14.7 m away and run along it.
+  if (crosswalks && view.scale > 0.6) {
+    for (const c of crosswalks) {
+      const [cx, cy] = toScreen(c.x, c.y);
+      if (cx < -80 || cx > w + 80 || cy < -80 || cy > h + 80) continue;
+      const ax = Math.cos(c.hdg), ay = Math.sin(c.hdg);      // along the road
+      const bx = -Math.sin(c.hdg), by = Math.cos(c.hdg);     // across it
+      const hl = c.length / 2, hw = c.width / 2;
+      // the bars run across the road, spaced along it
+      const bars = Math.max(2, Math.round(c.length / 0.9));
+      ctx.strokeStyle = 'rgba(236,242,250,0.75)';
+      ctx.lineWidth = Math.max(1, 0.45 * view.scale);
+      for (let i = 0; i < bars; i++) {
+        const u = -hl + (i + 0.5) * (c.length / bars);
+        const x0 = c.x + ax * u + bx * hw, y0 = c.y + ay * u + by * hw;
+        const x1 = c.x + ax * u - bx * hw, y1 = c.y + ay * u - by * hw;
+        const [sx0, sy0] = toScreen(x0, y0);
+        const [sx1, sy1] = toScreen(x1, y1);
+        ctx.beginPath();
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // crossing-warning diamonds. NOT the crossing: these are the Japanese
+  // advance marks painted 30 m and 50 m before one, and this map has 400 of
+  // them against 2 objects actually typed "crosswalk". They are drawn as the
+  // diamond they are, so the map shows where a crossing is coming without
+  // claiming the paint is the crossing itself.
+  if (crossingWarnings && view.scale > 0.8) {
+    ctx.strokeStyle = 'rgba(255,214,102,0.75)';
+    ctx.fillStyle = 'rgba(255,214,102,0.16)';
+    ctx.lineWidth = 1.2;
+    for (const c of crossingWarnings) {
+      const [cx, cy] = toScreen(c.x, c.y);
+      if (cx < -40 || cx > w + 40 || cy < -40 || cy > h + 40) continue;
+      const ax = Math.cos(c.hdg), ay = Math.sin(c.hdg);      // along the road
+      const bx = -Math.sin(c.hdg), by = Math.cos(c.hdg);     // across it
+      const hl = c.length / 2, hw = c.width / 2;
+      const pts = [
+        [c.x + ax * hl, c.y + ay * hl],
+        [c.x + bx * hw, c.y + by * hw],
+        [c.x - ax * hl, c.y - ay * hl],
+        [c.x - bx * hw, c.y - by * hw],
+      ].map((q) => toScreen(q[0], q[1]));
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // global path -- drawn from the ego's own live progress index forward,
+  // not from the route's start every frame. The full polyline is still
+  // computed once at server startup (see server.py's build_global_path);
+  // this only trims what's already BEHIND the car from the drawing, the
+  // same way a turn-by-turn nav app's route line shrinks as you drive it
+  // instead of staying pinned to the original start point the whole trip.
+  // pathProgressIdx already tracks this live (GlobalPathController's own
+  // tracking cursor, see controller.py) -- reusing it here needed no new
+  // backend state, just not ignoring it when drawing.
+  if (globalPath) {
+    const startIdx = (state && state.debug && typeof state.debug.pathProgressIdx === 'number')
+      ? Math.max(0, state.debug.pathProgressIdx) : 0;
+    ctx.strokeStyle = '#4ce0ea';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = startIdx; i < globalPath.pts.length; i++) {
+      const [sx, sy] = toScreen(globalPath.pts[i][0], globalPath.pts[i][1]);
+      if (i === startIdx) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+
+    // travel-direction chevrons, spaced by SCREEN distance so they stay
+    // readable at every zoom (spacing by path index instead would crowd
+    // into an unreadable smear when zoomed out and vanish when zoomed in)
+    ctx.strokeStyle = '#9ff4fa';
+    ctx.lineWidth = 1.8 * devicePixelRatio;
+    let acc = CHEV_GAP;
+    let prev = null;
+    for (let i = startIdx; i < globalPath.pts.length; i++) {
+      const [sx, sy] = toScreen(globalPath.pts[i][0], globalPath.pts[i][1]);
+      if (prev) {
+        const dx = sx - prev[0], dy = sy - prev[1];
+        const seg = Math.hypot(dx, dy);
+        acc += seg;
+        if (acc >= CHEV_GAP && seg > 1e-6 &&
+            sx > -20 && sx < w + 20 && sy > -20 && sy < h + 20) {
+          acc = 0;
+          const ux = dx / seg, uy = dy / seg;
+          // two strokes back from the tip, splayed +/-135 degrees
+          const c = Math.cos(2.356), sn = Math.sin(2.356);
+          ctx.beginPath();
+          ctx.moveTo(sx + (ux * c - uy * sn) * CHEV_SIZE, sy + (ux * sn + uy * c) * CHEV_SIZE);
+          ctx.lineTo(sx, sy);
+          ctx.lineTo(sx + (ux * c + uy * sn) * CHEV_SIZE, sy + (-ux * sn + uy * c) * CHEV_SIZE);
+          ctx.stroke();
+        }
+      }
+      prev = [sx, sy];
+    }
+    ctx.lineWidth = 3;
+
+    // flagged sharp-turn points (see server.py's find_path_kinks) -- a
+    // real controller/geometry problem to go chase, not a screenshot away
+    for (const k of globalPath.kinks || []) {
+      if (k.idx < startIdx) continue;
+      const [sx, sy] = toScreen(k.x, k.y);
+      ctx.fillStyle = '#ff3b3b';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffb3b3';
+      ctx.font = `${10 * devicePixelRatio}px monospace`;
+      ctx.fillText(`${k.angleDeg}°`, sx + 7, sy - 5);
+    }
+
+    // path points still too close to a real static object after
+    // route_loader.nudge_path_from_objects (see find_object_conflicts) --
+    // should normally be empty; a magenta X here means the correction
+    // didn't fully clear that one and it's worth a closer look
+    for (const c of globalPath.objectConflicts || []) {
+      if (c.idx < startIdx) continue;
+      const [sx, sy] = toScreen(c.x, c.y);
+      ctx.strokeStyle = '#ff3bd6';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(sx - 6, sy - 6); ctx.lineTo(sx + 6, sy + 6);
+      ctx.moveTo(sx + 6, sy - 6); ctx.lineTo(sx - 6, sy + 6);
+      ctx.stroke();
+      ctx.fillStyle = '#ff9bec';
+      ctx.font = `${10 * devicePixelRatio}px monospace`;
+      ctx.fillText(`${c.objType} ${c.clearanceM}m`, sx + 8, sy + 4);
+    }
+  }
+
+  // Paint-derived lane directions at their XODR positions.
+  for (const arrow of laneArrows) {
+    const [sx, sy] = toScreen(arrow.x, arrow.y);
+    const [fx, fy] = toScreen(arrow.x+Math.cos(arrow.hdg)*5, arrow.y+Math.sin(arrow.hdg)*5);
+    if (Math.hypot(fx-sx,fy-sy)<12 || sx<0 || sy<0 || sx>w || sy>h) continue;
+    const line = points => {
+      ctx.beginPath();
+      points.forEach(([f,l],i) => {
+        const [x,y]=toScreen(arrow.x+f*Math.cos(arrow.hdg)-l*Math.sin(arrow.hdg), arrow.y+f*Math.sin(arrow.hdg)+l*Math.cos(arrow.hdg));
+        if(i) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+      });
+      ctx.stroke();
+    };
+    ctx.strokeStyle=arrow.mapped ? '#e9edf2' : '#ffb454';
+    ctx.lineWidth=1.5*devicePixelRatio;
+    line([[-2,0],[0.4,0]]);
+    if(arrow.movements.includes('straight')) {line([[0.4,0],[2,0]]);line([[1.4,.35],[2,0],[1.4,-.35]]);}
+    if(arrow.movements.includes('left')) {line([[.4,0],[.8,1]]);line([[.25,.75],[.8,1],[.9,.4]]);}
+    if(arrow.movements.includes('right')) {line([[.4,0],[.8,-1]]);line([[.25,-.75],[.8,-1],[.9,-.4]]);}
+    if(arrow.movements.includes('uturn')) {line([[.4,0],[1,.5],[.6,1],[-.4,1]]);line([[.1,.7],[-.4,1],[.1,1.3]]);}
+  }
+
+  for (const conflict of (globalPath?.arrowConflicts || [])) {
+    const [sx,sy]=toScreen(conflict.x,conflict.y);
+    ctx.strokeStyle='#ffb454';ctx.lineWidth=2*devicePixelRatio;
+    ctx.beginPath();ctx.arc(sx,sy,10*devicePixelRatio,0,Math.PI*2);ctx.stroke();
+    ctx.fillStyle='#ffb454';ctx.font=`${11*devicePixelRatio}px sans-serif`;
+    ctx.fillText('화살표 충돌 · 지정 경로 유지',sx+12*devicePixelRatio,sy);
+  }
+
+  // traffic signals
+  if (signals) {
+    const activeId = state && state.trafficLight ? state.trafficLight.id : null;
+    const activeState = state && state.trafficLight ? state.trafficLight.state : 0;
+    for (const sig of signals) {
+      const [sx, sy] = toScreen(sig.x, sig.y);
+      const isActive = sig.id === activeId;
+      const color = isActive ? (TL_CANVAS_COLORS[activeState] ?? '#9fb2c6') : '#4a5568';
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, isActive ? 6 : 3, 0, Math.PI * 2);
+      ctx.fill();
+      if (isActive) {
+        // real stop-line object from the map when one was matched nearby;
+        // fall back to a short tick through the signal itself otherwise
+        const hasStop = sig.stopX !== undefined;
+        const cx = hasStop ? sig.stopX : sig.x, cy = hasStop ? sig.stopY : sig.y;
+        const hdg = hasStop ? sig.stopHdg : sig.hdg;
+        const px = -Math.sin(hdg), py = Math.cos(hdg);
+        const halfLen = hasStop ? 1.8 : 3.5; // real stop lines carry their own ~3.6m width
+        const [x1, y1] = toScreen(cx + px * halfLen, cy + py * halfLen);
+        const [x2, y2] = toScreen(cx - px * halfLen, cy - py * halfLen);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  if (state) {
+    // live scenario objects -- drawn at their real oriented width x length
+    // footprint (like the static map objects below), plus a heading wedge
+    // and a velocity vector, instead of a plain fixed-size dot. This is
+    // the same "footprint + heading + speed" glyph a real AV nav display
+    // uses for tracked obstacles -- w/length/heading/speed all come
+    // straight off the wire per-object (see hlvtd_client.ObjectState);
+    // "kind" is always a size-based guess (the wire has no real type
+    // field, see kind_guess), not something to treat as ground truth.
+    for (const o of state.objects) {
+      const [sx, sy] = toScreen(o.x, o.y);
+      const color = LIVE_KIND_COLORS[o.kind] || '#ffb454';
+      const halfW = Math.max(0.15, o.width / 2) * view.scale;
+      const halfL = Math.max(0.15, o.length / 2) * view.scale;
+      if (o.kind === 'cone_or_prop') {
+        // a cone's own "heading" is meaningless (it doesn't face anywhere)
+        // and it never moves -- a plain triangle silhouette, no wedge/
+        // vector, reads as what it is instead of implying a facing/speed
+        // that isn't real. Sized from the real width/length (same
+        // Math.max(0.15m, ...) floor as the vehicle/pedestrian boxes
+        // above, in METERS) -- a flat 5-PIXEL floor here previously
+        // dominated at any normal zoom (0.3m wide -> under 5px until
+        // zoomed in quite far), so every cone drew the same size
+        // regardless of its actual width.
+        const r = Math.max(0.15, o.width / 2, o.length / 2) * view.scale;
+        ctx.fillStyle = color + 'e6';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - r);
+        ctx.lineTo(sx - r * 0.87, sy + r * 0.6);
+        ctx.lineTo(sx + r * 0.87, sy + r * 0.6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#cfe3f7';
+        ctx.font = `${10 * devicePixelRatio}px monospace`;
+        ctx.fillText(`#${o.id}`, sx + r + 4, sy - r);
+        continue;
+      }
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-o.heading);
+      ctx.fillStyle = color + 'cc';
+      ctx.fillRect(-halfL, -halfW, halfL * 2, halfW * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-halfL, -halfW, halfL * 2, halfW * 2);
+      // heading wedge at the front -- keeps facing direction readable at
+      // a glance instead of having to read the box's rotation
+      ctx.fillStyle = '#1a1015';
+      ctx.beginPath();
+      ctx.moveTo(halfL, 0);
+      ctx.lineTo(halfL * 0.5, -halfW * 0.7);
+      ctx.lineTo(halfL * 0.5, halfW * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      // velocity vector -- length is a 2s look-ahead of current speed
+      // (capped so a fast object doesn't draw way off past useful screen
+      // space); a stationary object (speed ~0) draws no vector at all
+      if (o.speed > 0.15) {
+        const vecLen = Math.min(o.speed * 2.0, 25) * view.scale;
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(halfL, 0);
+        ctx.lineTo(halfL + vecLen, 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(halfL + vecLen, 0);
+        ctx.lineTo(halfL + vecLen - 5, -4);
+        ctx.lineTo(halfL + vecLen - 5, 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.fillStyle = '#cfe3f7';
+      ctx.font = `${11 * devicePixelRatio}px monospace`;
+      ctx.fillText(`#${o.id} ${fmt(o.speed, 1)}m/s`, sx + halfL + 6, sy - halfW - 4);
+    }
+
+    // LOCAL path -- the trajectory actually being tracked this tick, which
+    // is the GlobalPath nudged around live objects (see controller.
+    // build_local_path). Drawn over the cyan GlobalPath so any avoidance
+    // swerve shows up as green departing from and rejoining cyan; without
+    // this the only visible path was the one NOT being driven.
+    if (state.debug.localPath && state.debug.localPath.length > 1) {
+      const blocked = state.debug.localWorstClearanceM != null && state.debug.localWorstClearanceM < 0;
+      ctx.strokeStyle = blocked ? '#ff4d4d' : '#5dff9b';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      state.debug.localPath.forEach((p, i) => {
+        const [sx, sy] = toScreen(p[0], p[1]);
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+
+    // traffic-light stop target -- WHERE the car is braking to and why.
+    // A solid bar at the resolved stop position, a dashed line from the
+    // car to it, and the distance + decision (BRAKING / TOO_FAR /
+    // OFF_BEARING / GO_GREEN ... see controller.traffic_light_override).
+    if (state.debug.tlStopPt && state.ego) {
+      const [tx, ty] = toScreen(state.debug.tlStopPt[0], state.debug.tlStopPt[1]);
+      const [ex, ey] = toScreen(state.ego.x, state.ego.y);
+      const braking = state.debug.tlReason === 'BRAKING' || state.debug.tlReason === 'AT_STOP_LINE';
+      const col = braking ? '#ff5d5d' : '#8fa4bb';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = braking ? 2 : 1;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // the stop bar itself: a real painted stop line gets a wide bar,
+      // the signal-head fallback a small cross, so which one is in use is
+      // obvious at a glance
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      if (state.debug.tlIsStopLine) {
+        const r = Math.max(6, 1.8 * view.scale);
+        ctx.moveTo(tx - r, ty); ctx.lineTo(tx + r, ty);
+      } else {
+        const r = 7;
+        ctx.moveTo(tx - r, ty - r); ctx.lineTo(tx + r, ty + r);
+        ctx.moveTo(tx + r, ty - r); ctx.lineTo(tx - r, ty + r);
+      }
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.font = `${11 * devicePixelRatio}px monospace`;
+      const dist = state.debug.tlDistM != null ? `${state.debug.tlDistM.toFixed(1)}m ` : '';
+      ctx.fillText(`${dist}${state.debug.tlReason || ''}`, tx + 10, ty - 8);
+    }
+
+    // lookahead point
+    if (state.debug.lookaheadPt) {
+      const [sx, sy] = toScreen(state.debug.lookaheadPt[0], state.debug.lookaheadPt[1]);
+      ctx.strokeStyle = '#f5d90a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // ego -- drawn at its real footprint (HyundaiIoniq6_23), not an
+    // abstract arrow, so whether it actually clears a nearby hazard/object
+    // reads directly off the screen instead of needing to be imagined.
+    // state.ego.x/y is the REAR AXLE, not the car's geometric center (see
+    // odr_map.py's EGO_WIDTH_M / controller.py's REAR_AXLE_TO_FRONT_M,
+    // sourced from HyundaiIoniq6_23.xml's DistFront/DistRear/DistLeft/
+    // DistRight) -- the box is asymmetric fore/aft around it accordingly,
+    // not centered.
+    if (state.ego) {
+      const [sx, sy] = toScreen(state.ego.x, state.ego.y);
+      const hdg = state.ego.heading;
+      const frontPx = 3.808 * view.scale, rearPx = 1.04 * view.scale, halfWPx = 0.943 * view.scale;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-hdg);
+      ctx.fillStyle = '#ff5d5d';
+      ctx.strokeStyle = '#ffb3b3';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.rect(-rearPx, -halfWPx, frontPx + rearPx, halfWPx * 2);
+      ctx.fill();
+      ctx.stroke();
+      // darker "windshield" band near the front third -- keeps the car's
+      // facing obvious at a glance instead of having to read the rotation
+      ctx.fillStyle = '#9c2b2b';
+      ctx.fillRect(frontPx * 0.25, -halfWPx, frontPx * 0.35, halfWPx * 2);
+      // turn indicator: amber block on the signalled corner (1=left,
+      // 2=right per the wire protocol), blinking off the wall clock so a
+      // lit indicator is unmistakable in a screenshot mid-maneuver
+      const sig = state.control ? state.control.turnSignal : 0;
+      if (sig === 1 || sig === 2) {
+        const on = Math.floor(Date.now() / 400) % 2 === 0;
+        if (on) {
+          ctx.fillStyle = '#ffc400';
+          const cornerY = sig === 1 ? -halfWPx : halfWPx * 0.35;
+          ctx.fillRect(frontPx * 0.7, cornerY, frontPx * 0.3, halfWPx * 0.65);
+        }
+      }
+      ctx.restore();
+    }
+
+    // route waypoints, numbered, in the order route_all.csv lists them.
+    // The global path is only a consequence of these -- when it goes
+    // somewhere unexpected, the question is which waypoint sent it there.
+    if (waypoints && waypoints.length) {
+      const dpr = devicePixelRatio;
+      ctx.save();
+      ctx.font = (11 * dpr).toFixed(0) + 'px Consolas, "SF Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const wp of waypoints) {
+        const [sx, sy] = toScreen(wp.x, wp.y);
+        if (sx < -30 || sx > w + 30 || sy < -30 || sy > h + 30) continue;
+        const last = wp.seq === waypoints.length;
+        const first = wp.seq === 1;
+        // start and finish are the two that matter at a glance
+        const r = (first || last ? 9 : 6) * dpr;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = first ? 'rgba(86,211,100,0.9)'
+                      : last ? 'rgba(255,107,107,0.9)'
+                             : 'rgba(140,170,255,0.85)';
+        ctx.fill();
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.strokeStyle = 'rgba(11,15,20,0.9)';
+        ctx.stroke();
+        if (view.scale > 0.5) {
+          ctx.fillStyle = '#0b0f14';
+          ctx.fillText(String(wp.seq), sx, sy + 0.5 * dpr);
+        }
+      }
+      ctx.restore();
+    }
+
+    // last, so nothing draws over it
+    if (hudChk.checked) drawEgoHud(state);
+  }
+}
+
+// ---------------------------------------------------------------- ego HUD
+// A status card pinned to the car, because the side panel is the wrong
+// place to read while watching the car move: the eye is on the vehicle and
+// the numbers are 300 px away, so every question ("which road is this?
+// which lane? why is it slowing?") costs a glance across the screen and the
+// moment being diagnosed is gone.
+//
+// It is placed on whichever side of the car covers the least -- the path
+// ahead and any nearby object are exactly what must stay visible, since a
+// card that hides the obstacle the car is reacting to defeats its purpose.
+const HUD_MIN_W = 150, HUD_MAX_W = 300, HUD_COL_GAP = 12;
+const HUD_LINE = 15, HUD_PAD = 7, HUD_GAP = 26;
+
+function hudRows(st) {
+  const g = st.debug || {}, e = st.ego || {};
+  const kmh = (v) => (v === null || v === undefined) ? '-' : (v * 3.6).toFixed(1);
+  const rows = [];
+  rows.push(['도로 / 차선',
+             (g.egoRoad || '?') + ' / ' + (g.egoLane === null || g.egoLane === undefined ? '?' : g.egoLane)
+             + '  (' + (g.laneCount || '?') + '차로)']);
+  rows.push(['속도 / 목표', kmh(e.speedEst) + ' / ' + kmh(g.targetSpeedMps) + ' km/h']);
+  rows.push(['구간 제한', kmh(g.pathLimitMps) + ' km/h']);
+  rows.push(['이벤트', (g.activeEvent || '-') + ' / ' + (g.localPlanReason || '-')]);
+  rows.push(['경로 idx', String(g.pathProgressIdx === undefined ? '-' : g.pathProgressIdx)]);
+  const off = g.offPathM;
+  rows.push(['경로 이탈', (off === null || off === undefined) ? '-' : off.toFixed(2) + ' m']);
+  if (g.tlReason && g.tlReason !== 'NO_SIGNAL') {
+    rows.push(['신호', g.tlReason + (g.tlDistM ? '  ' + g.tlDistM.toFixed(0) + ' m' : '')]);
+  }
+  if (g.leadGapM !== null && g.leadGapM !== undefined) {
+    rows.push(['앞차 간격', g.leadGapM.toFixed(1) + ' m'
+               + (g.leadSpeedMps !== null && g.leadSpeedMps !== undefined
+                  ? ' @ ' + kmh(g.leadSpeedMps) : '')]);
+  }
+  if (g.overtaking) rows.push(['추월', '진행 중']);
+  return rows;
+}
+
+// how much this candidate placement would hide: objects and path points
+// falling inside the card's rectangle, path ahead weighted heavier because
+// hiding where the car is going is worse than hiding where it has been
+function hudCost(st, rect) {
+  let cost = 0;
+  const inside = (sx, sy) => sx > rect.x && sx < rect.x + rect.w
+                          && sy > rect.y && sy < rect.y + rect.h;
+  for (const o of (st.objects || [])) {
+    const [ox, oy] = toScreen(o.x, o.y);
+    if (inside(ox, oy)) cost += 10;
+  }
+  const lp = (st.debug && st.debug.localPath) || [];
+  for (const q of lp) {
+    const [qx, qy] = toScreen(q[0], q[1]);
+    if (inside(qx, qy)) cost += 3;
+  }
+  if (globalPath && globalPath.pts && st.debug) {
+    const i0 = st.debug.pathProgressIdx || 0;
+    for (let i = i0; i < Math.min(globalPath.pts.length, i0 + 60); i += 2) {
+      const pt = globalPath.pts[i];
+      const [px, py] = toScreen(pt[0], pt[1]);
+      if (inside(px, py)) cost += 2;
+    }
+  }
+  // keep it on screen: off-canvas is worse than covering anything
+  if (rect.x < 0 || rect.y < 0
+      || rect.x + rect.w > cv.width || rect.y + rect.h > cv.height) cost += 500;
+  return cost;
+}
+
+function drawEgoHud(st) {
+  if (!st || !st.ego) return;
+  const rows = hudRows(st);
+  const dpr = devicePixelRatio;
+  // everything here is in device pixels, the same space toScreen() returns,
+  // so the card lines up with the car without a second coordinate system to
+  // keep in step
+  const pad = HUD_PAD * dpr, line = HUD_LINE * dpr, gap = HUD_GAP * dpr;
+  // width from the content, not a guess: at a fixed 186 px the label and the
+  // value collided on the two longest rows and read as one run-on string
+  ctx.font = (11 * dpr).toFixed(0) + 'px Consolas, "SF Mono", monospace';
+  let widest = 0;
+  for (const [k, v] of rows) {
+    widest = Math.max(widest, ctx.measureText(k).width + ctx.measureText(v).width);
+  }
+  const w = Math.max(HUD_MIN_W * dpr,
+                     Math.min(HUD_MAX_W * dpr,
+                              widest + (HUD_COL_GAP + HUD_PAD * 2) * dpr));
+  const h = rows.length * line + pad * 2;
+  const [sx, sy] = toScreen(st.ego.x, st.ego.y);
+  const cands = [
+    { x: sx + gap,         y: sy - h / 2 },
+    { x: sx - gap - w,     y: sy - h / 2 },
+    { x: sx - w / 2,       y: sy + gap },
+    { x: sx - w / 2,       y: sy - gap - h },
+    { x: sx + gap,         y: sy + gap },
+    { x: sx - gap - w,     y: sy - gap - h },
+  ].map((c) => ({ x: c.x, y: c.y, w: w, h: h }));
+  let best = cands[0], bestCost = Infinity;
+  for (const c of cands) {
+    const k = hudCost(st, c);
+    if (k < bestCost) { bestCost = k; best = c; }
+  }
+  const X = best.x, Y = best.y;
+
+  ctx.save();
+  // a leader line back to the car, so which vehicle the card describes stays
+  // unambiguous once other vehicles are on screen
+  ctx.strokeStyle = 'rgba(76,224,234,0.45)';
+  ctx.lineWidth = 1 * dpr;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(X + w / 2, Y + h / 2);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(11,15,20,0.88)';
+  ctx.strokeStyle = '#2a3a4c';
+  ctx.beginPath();
+  ctx.roundRect(X, Y, w, h, 6 * dpr);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = (11 * dpr).toFixed(0) + 'px Consolas, "SF Mono", monospace';
+  ctx.textBaseline = 'top';
+  let ty = Y + pad;
+  for (const [k, v] of rows) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#7d93ab';
+    ctx.fillText(k, X + pad, ty);
+    ctx.textAlign = 'right';
+    // red when the car is somewhere it should not be -- the one row worth
+    // catching out of the corner of the eye
+    ctx.fillStyle = (k === '경로 이탈' && parseFloat(v) > 1.0) ? '#ff6b6b' : '#eaf2fb';
+    ctx.fillText(v, X + w - pad, ty);
+    ty += line;
+  }
+  ctx.textAlign = 'left';
+  ctx.restore();
+}
+
+async function pollState() {
+  try {
+    const r = await fetch('/api/state');
+    state = await r.json();
+  } catch (e) { /* server not up yet */ }
+}
+
+let scoreTick = 0;
+let verdicts = [];
+
+// Clicking a violation takes the map to it. The list on its own says an item
+// was breached somewhere; the point of the tool is to be standing at that
+// spot a second later, looking at what the car was doing.
+function gotoVerdict(i) {
+  const v = verdicts[i];
+  if (!v || v.x == null) return;
+  view.followEgo = false;
+  followChk.checked = false;
+  view.cx = v.x; view.cy = v.y; view.scale = 8;
+}
+
+// Jump to a road by number. Road ids are how every diagnostic names a place,
+// so being able to type one and look at it closes the loop between a finding
+// and the geometry that caused it.
+let roadMark = null;
+async function findRoad() {
+  const id = document.getElementById('roadFind').value.trim();
+  const box = document.getElementById('roadInfo');
+  if (!id) { roadMark = null; box.innerHTML = ''; draw(); return; }
+  try {
+    const r = await fetch('/api/road?id=' + encodeURIComponent(id));
+    const d = await r.json();
+    if (d.error) { box.innerHTML = '<span style="color:#ff6b6b">' + d.error + '</span>'; return; }
+    roadMark = d;
+    view.followEgo = false;
+    followChk.checked = false;
+    view.cx = d.centre[0]; view.cy = d.centre[1]; view.scale = 6;
+    let html = '<div style="color:#eaf2fb">road ' + d.id + '  ' + d.length + ' m'
+      + (d.junction !== '-1' ? '  <span style="color:#ffd166">교차로 ' + d.junction + '</span>' : '')
+      + '</div><div style="color:#7d93ab">주행차선 ' + d.driving.join(', ')
+      + '   구간 ' + d.sections.length + '개</div>';
+    d.sections.forEach(function (sec) {
+      const ids = Object.keys(sec.lanes).sort(function (a, b) {
+        return (a > 0) - (b > 0) || Math.abs(a) - Math.abs(b); });
+      html += '<div style="margin-top:3px;color:#5c6b7a">s=' + sec.s + '  '
+        + ids.map(function (k) {
+            const L = sec.lanes[k];
+            const col = L.type === 'driving' ? '#56d364'
+                      : (L.type === 'sidewalk' ? '#8a7b5a' : '#4a5b6e');
+            return '<span style="color:' + col + '">' + k + ':' + L.type.slice(0, 4)
+                   + '(' + L.w + ')</span>';
+          }).join(' ') + '</div>';
+    });
+    box.innerHTML = html;
+    draw();
+  } catch (e) { box.innerHTML = '<span style="color:#ff6b6b">조회 실패</span>'; }
+}
+document.getElementById('roadGo').onclick = findRoad;
+document.getElementById('roadFind').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') findRoad();
+});
+
+async function pollVerdicts() {
+  try {
+    const r = await fetch('/api/verdicts');
+    const s = await r.json();
+    verdicts = s.events || [];
+    document.getElementById('vdCount').textContent =
+      s.nEvents + ' / 항목별 감점 ' + s.total + '점' + (s.nWarnings ? '  (경고 ' + s.nWarnings + ')' : '');
+    document.getElementById('vdCount').title = (s.limitations || []).join(' / ');
+    // the 15 items, so an item with zero breaches is visibly zero rather
+    // than merely absent
+    document.getElementById('vdItems').innerHTML = (s.items || []).map((it) => { it = {...it, name: it.name + (it.item === 3 ? ' [기준 미확정]' : it.item === 15 ? ' [구간 제외]' : it.item === 2 ? ' [지도 근사]' : '')}; return
+      '<div style="display:flex;justify-content:space-between;'
+      + (it.n ? 'color:#ff6b6b' : 'color:#4a5b6e') + '">'
+      + '<span>' + it.item + '. ' + it.name + '</span>'
+      + '<span>' + (it.n || '-') + '</span></div>'}).join('');
+    document.getElementById('vdList').innerHTML =
+      verdicts.slice(-25).reverse().map((v) => {
+        const i = verdicts.indexOf(v);
+        const sev = v.severity === '중대' ? '#ff6b6b' : '#ffd166';
+        return '<div onclick="gotoVerdict(' + i + ')" '
+          + 'style="margin-top:5px;cursor:pointer;border-left:2px solid '
+          + sev + ';padding-left:5px">'
+          + '<span style="color:' + sev + '">' + v.item + '. ' + v.name
+          + ' (' + v.severity + ')</span>'
+          + '<div style="color:#7d93ab">idx ' + (v.idx == null ? '?' : v.idx)
+          + '  road ' + (v.road || '?') + '  ' + (v.kmh == null ? '' : v.kmh + ' km/h')
+          + (v.event ? '  ' + v.event : '') + '</div>'
+          + '<div style="color:#5c6b7a">' + (v.msg || '').replace(/</g, '&lt;').slice(0, 78) + '</div>'
+          + (v.incident ? '<div style="color:#4ce0ea">기록 ' + v.incident + '</div>' : '')
+          + '</div>';
+      }).join('');
+  } catch (e) { /* server busy */ }
+}
+
+async function loop() {
+  await pollState();
+  if ((scoreTick++ % 30) === 0) pollVerdicts();
+  updatePanel();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loadStatic().then(() => { loop(); });
+</script>
+</body>
+</html>

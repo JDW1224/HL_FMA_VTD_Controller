@@ -1,0 +1,128 @@
+{
+  "_comment": [
+    "Protected zones that exist only as paint in the 3D model.",
+    "",
+    "Competition rule 2 defines a protected zone as the RED ROAD SURFACE,",
+    "and that surface is baked into HL_FMA_VTD_LivingLab.osgb as textured",
+    "geometry. Verified absent from every symbolic source: the xodr has no",
+    "<type>/<speed> element at all (0 of either, in both the map VTD loads",
+    "and the _all variant), no RM_ marking code correlates with the known",
+    "30 zones (RM_518 6%, RM_536 0%, RM_512 7% -- against roadmark_speed_30",
+    "at 100%), and the ROD project's Overlays and OverlaysScattered",
+    "directories are empty.",
+    "",
+    "So zones without a painted '30' marking have to be recorded by hand,",
+    "from the simulator's own view. Add the road id and, if the zone covers",
+    "only part of it, the s range.",
+    "",
+    "Roads listed here get SPEED_ZONE_MPS (30 km/h) exactly as a painted",
+    "marking would, including the lead-in and the junction bridging."
+  ],
+  "roads": [
+    {
+      "road": "2312",
+      "kmh": 30,
+      "note": "school zone painted on the surface near (1207.7, -408.5); nearest painted 30 marking is 550 m away"
+    },
+    {
+      "road": "1603",
+      "kmh": 30,
+      "note": "school zone seen in the 3D view near (455.0, -523.9); nearest painted 30 marking is far away"
+    },
+    {
+      "road": "1777",
+      "kmh": 30,
+      "note": "school zone seen in the 3D view; ego was at the 1777/1818 boundary"
+    },
+    {
+      "road": "1818",
+      "kmh": 30,
+      "note": "school zone seen in the 3D view; ego was at the 1777/1818 boundary"
+    },
+    {
+      "road": "1712",
+      "kmh": 30,
+      "note": "guard-rail density 0.95/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "1734",
+      "kmh": 30,
+      "note": "guard-rail density 0.97/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "174",
+      "kmh": 30,
+      "note": "guard-rail density 0.90/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "1750",
+      "kmh": 30,
+      "note": "guard-rail density 0.96/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "1769",
+      "kmh": 30,
+      "note": "guard-rail density 0.92/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "1826",
+      "kmh": 30,
+      "note": "guard-rail density 0.98/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "1846",
+      "kmh": 30,
+      "note": "guard-rail density 0.87/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "190",
+      "kmh": 30,
+      "note": "guard-rail density 0.95/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "1910",
+      "kmh": 30,
+      "note": "guard-rail density 1.30/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "2264",
+      "kmh": 30,
+      "note": "guard-rail density 0.94/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "2313",
+      "kmh": 30,
+      "note": "guard-rail density 0.80/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "2386",
+      "kmh": 30,
+      "note": "guard-rail density 0.97/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "420",
+      "kmh": 30,
+      "note": "guard-rail density 0.92/m -- Korean rules require pedestrian railing along a school zone, and every zone found by eye on this map sits between 0.87 and 1.94 against a background of 0.00"
+    },
+    {
+      "road": "2192",
+      "kmh": 30,
+      "note": "school zone identified in the simulator by the driver; the xodr carries no speed element for it and the nearest painted 30 marking is on another road"
+    },
+    {
+      "road": "465",
+      "kmh": 30,
+      "note": "school zone identified in the simulator by the driver; no speed element in the xodr for this road"
+    },
+    {
+      "road": "146",
+      "kmh": 30,
+      "note": "school zone identified in the simulator by the driver"
+    },
+    {
+      "road": "1778",
+      "kmh": 30,
+      "note": "school zone identified by the driver in the v12 scenario"
+    }
+  ]
+}
